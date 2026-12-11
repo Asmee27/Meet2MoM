@@ -1,103 +1,212 @@
-# Meet2MoM / MeetTrace
+# Meet2MoM: AI-Powered Meeting Intelligence
 
-Transcript-grounded meeting intelligence with human-in-the-loop review, automated claim verification, and exportable Minutes of Meeting.
+Meet2MoM turns meetings into transcript-grounded Minutes of Meeting, with evidence verification, human review, and a commitment ledger that follows action items across meetings.
 
-## Running the Application
+## The problem
 
-### 1. Prerequisites & Environment Setup
-Ensure Python 3.11+ and Node.js 18+ are installed, and `ffmpeg` is on the `PATH` (the audio preparation step calls it). Developed and tested with Python 3.11.4 and Node 22 on Windows.
+Meeting outcomes end up scattered across notes, chats, memory and email. Automated summaries can present a possible task as a firm commitment, invent a deadline, or lose the context behind an action. Teams then have to work out later whether it was done, postponed or forgotten.
 
-First-time setup after cloning (Windows PowerShell, repository root):
+## Why Meet2MoM
+
+The language model is not the final authority. Extracted decisions and action items are checked against the transcript, uncertain claims are held for review, and a person approves the result. After approval, action items become commitments. A later meeting can *propose* **Done**, **Delayed** or **No update**, but only a reviewer changes the status.
+
+## Who it is for
+
+| Role | What they do |
+|---|---|
+| Host | Creates or schedules meetings, invites people, controls recording |
+| Participant | Joins, gives recording consent, receives permitted outputs |
+| Reviewer | Corrects transcripts and claims, checks evidence, approves minutes |
+| Project lead or owner | Tracks open commitments and confirms status updates |
+
+## Features
+
+- **Live meetings:** LiveKit audio/video rooms, with recording gated by participant consent.
+- **Transcription:** faster-whisper, with speaker attribution from participant tracks (live) or pyannote diarization (uploads).
+- **Extraction:** decisions, action items, owners, deadlines and a cited summary using Gemini, with a clearly labelled local fallback. The summary is cited but not independently verified.
+- **Verification:** text matching plus retrieval/NLI checks. Correcting a transcript requires re-verification before approval.
+- **Minutes:** versioned approved snapshots, exportable as PDF or JSON.
+- **Accounts and scheduling:** sign-in, membership checks and per-invitee expiring links.
+- **Email:** invitations and approved minutes through Brevo.
+- **Commitment ledger:** cross-meeting follow-up with cited evidence and status history.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Live recording or upload] --> B[Transcription and speaker attribution]
+    B --> C[LLM or fallback extraction]
+    C --> D[Evidence verification]
+    D --> E[Human review and approval]
+    E --> F[PDF, JSON, email]
+    E --> G[Commitment ledger]
+    G --> H[Follow-up proposal]
+    H --> I[Reviewer confirmation]
+```
+
+### Step by step
+
+1. **Create or schedule** a meeting with title, agenda, time, timezone and invitees.
+2. **Join** through a meeting-scoped link. A room code alone does not grant access.
+3. **Consent and record.** Recording starts only after the required consent and the host's action.
+4. **Transcribe** into timestamped, speaker-labelled utterances.
+5. **Extract** candidate decisions, action items, owners and deadlines.
+6. **Verify** each claim against transcript evidence.
+7. **Review** and correct. Original transcription is kept and corrections are audited.
+8. **Approve** and export or email the versioned minutes.
+9. **Follow up** on commitments in later meetings.
+
+### Evidence and review
+
+Each citation records the meeting ID, utterance ID, timestamp, speaker and quote. Claims can be verified, verified with warning, held for review, rejected or excluded. Unclear deadlines stay unresolved or carry a warning.
+
+### What the minutes contain
+
+Executive summary, key discussion points, confirmed decisions, action items, items held for review, follow-ups and an evidence appendix.
+
+## Commitment ledger
+
+Suppose Meeting 1 approves: *"Complete frontend validation and submit the bug report by Friday."*
+
+| Said in Meeting 2 | Proposed status |
+|---|---|
+| "I have submitted the frontend validation report." | Done |
+| "The report is postponed until next week." | Delayed |
+| "I will submit the report by Friday." | No update (a repeated promise is not progress) |
+| Nothing relevant | No update |
+
+The reviewer inspects the evidence, then confirms or corrects the proposal. The history keeps the AI proposal, the reviewer's decision, the previous status and the time.
+
+## Tech stack
+
+| Layer | Technology |
+|---|---|
+| Frontend | React, Vite |
+| Backend | Python, FastAPI |
+| Database | SQLite |
+| Real-time media | LiveKit Cloud |
+| Speech | faster-whisper, pyannote |
+| Extraction | Gemini (configurable) |
+| Verification | sentence-transformers, NLI |
+| Email | Brevo |
+
+## Project structure
+
+```text
+app/
+  api/          FastAPI routes
+  core/         config, database, auth, jobs
+  schemas/      data models
+  services/     transcription, extraction, verification, ledger, email, live
+frontend/       React + Vite app
+scripts/        worker, seeding and diagnostic scripts
+evaluation/     evaluation code and annotations
+demo/           synthetic demo meetings
+docs/           phase-by-phase notes
+```
+
+## Getting started
+
+### Prerequisites
+
+- Python 3.11
+- Node.js 22
+- `ffmpeg` on your `PATH`
+
+### Install (Windows PowerShell)
 
 ```powershell
+git clone https://github.com/Asmee27/Meet2MoM.git
+cd Meet2MoM
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 cd frontend; npm install; cd ..
-Copy-Item .env.example .env      # then fill in your own values; never commit .env
+Copy-Item .env.example .env
 ```
 
-`.env.example` documents every setting. The ones a full demo needs:
+### Configure
 
-- `HF_TOKEN` — Hugging Face token for pyannote diarization of uploaded recordings (accept the model's conditions on Hugging Face first).
-- `LLM_PROVIDER=gemini`, `LLM_MODEL`, `GEMINI_API_KEY` — LLM extraction. Check with `.\.venv\Scripts\python.exe scripts\check_llm.py` (does not print the key). Without a key, the local rule-based extractor is used and the minutes say so.
-- `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` — live meetings (LiveKit Cloud project).
-- Email (optional): `EMAIL_PROVIDER=console` (default) sends nothing and the UI says so; `EMAIL_PROVIDER=brevo` with `BREVO_API_KEY` and a Brevo-verified `EMAIL_SENDER_ADDRESS` sends invitations and approved minutes. Details: `docs/phase-8/PHASE_8_4_EMAIL.md`.
+Edit `.env` (never commit it). `.env.example` documents every setting.
 
-**Keep the computer clock synchronised** (Windows: Settings > Time & language > Date & time > Set time automatically, then Sync now). LiveKit rejects tokens signed with a wrong clock ("invalid token"); `GET http://127.0.0.1:8000/api/live/config` reports `clock_warning` when the clock is off (`docs/phase-11/PHASE_11_DEMO_READINESS.md`).
+| Variable | Purpose |
+|---|---|
+| `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | Live meetings |
+| `HF_TOKEN` | Diarization of uploads (accept the model conditions on Hugging Face first) |
+| `LLM_PROVIDER=gemini`, `LLM_MODEL`, `GEMINI_API_KEY` | LLM extraction. The example file defaults to `stub`, which uses the local fallback. Set `LLM_MODEL` empty for the default Gemini model |
+| `WHISPER_LANGUAGE` | For example `en`, to skip language detection |
+| `EMAIL_PROVIDER` | `console` (default, sends nothing) or `brevo` |
+| `BREVO_API_KEY`, `EMAIL_SENDER_ADDRESS` | Required for Brevo |
+| `AUTH_REQUIRED` | `true` by default; `false` for a local single-user demo |
 
-The SQLite database and all meeting data are created under `storage/` on first start (schema migrations run automatically). `storage/` and `.env` are git-ignored; each clone starts with an empty database.
+### Run
 
-### 2. Standalone Background Worker vs Inline Processing
+Start the API:
 
-Meet2MoM supports two job execution modes controlled by the `JOB_RUNNER` environment variable:
-
-- **`JOB_RUNNER=inline` (default)**: The API server processes meeting recordings asynchronously in FastAPI `BackgroundTasks` within the server process.
-- **`JOB_RUNNER=worker`**: The upload API enqueues the job into SQLite with state `queued` (returning HTTP 202 immediately) and delegates processing to one or more standalone worker processes. This keeps the API responsive even during heavy ASR and diarization workloads.
-
-#### Running with Standalone Worker (Recommended for Production)
-
-Open two Windows PowerShell terminals in the repository root:
-
-**Terminal 1 — Start the API Server:**
 ```powershell
-$env:JOB_RUNNER="worker"
 .\.venv\Scripts\uvicorn.exe app.api.main:app --host 127.0.0.1 --port 8000
 ```
 
-**Terminal 2 — Start the Background Worker:**
-```powershell
-$env:JOB_RUNNER="worker"
-.\.venv\Scripts\python.exe scripts/worker.py
-```
-
-Do not use `--reload` while recording live meetings: a recording lives in the API process and a reload cuts it off.
-
-The worker keeps the speech libraries and models loaded between meetings (`SPEECH_PIPELINE=auto`, Phase 6) and preloads them at start-up (`WORKER_PRELOAD_MODELS=true`). For English-only meetings, `WHISPER_LANGUAGE=en` skips per-track language detection. Measurements: `docs/phase-6/PHASE_6_PROCESSING_SPEED.md`.
-
-The worker script:
-- Polls the `jobs` table every second (`WORKER_POLL_INTERVAL_SECONDS=1.0`).
-- Atomically claims jobs (`BEGIN IMMEDIATE` / atomic UPDATE with rowcount verification) so multiple concurrent workers never process the same meeting.
-- Updates an active heartbeat (`heartbeat_at`) during execution.
-- Automatically recovers stale jobs older than `WORKER_STALE_TIMEOUT_SECONDS=300.0` upon startup, failing jobs after `WORKER_MAX_RETRIES=3`.
-- Handles `Ctrl+C` / `SIGTERM` gracefully by releasing the active job back to the queue.
-
-### Accounts and access (Phase 7)
-
-With `AUTH_REQUIRED=true` (default) the UI asks you to register or sign in. Passwords are stored as scrypt hashes and the session is an HttpOnly cookie. You see only meetings you own or were invited to; the host of a live meeting invites others with a single-meeting link (valid two days). Live meeting identity and host role come from your account, not from the form. For a local single-user demo, set `AUTH_REQUIRED=false`.
-
-Meetings created before accounts existed have no owner and are hidden while sign-in is on. After registering, claim them with `.venv\Scripts\python.exe scripts\claim_meetings.py --owner-email you@example.com --apply` (without `--apply` it only lists them). If live recording is unavailable, `scripts\seed_demo_meetings.py --owner-email you@example.com` loads two synthetic demo meetings.
-
-Deleting a meeting (owner only, from the meeting list) removes its database rows, recording, transcripts, minutes and caches. It is refused while the meeting is being processed or recorded.
-
-### Scheduling, email and the commitment ledger (Phases 8.3–9.1)
-
-- **Schedule meeting** (dashboard): title, agenda, date, time, timezone and several invitees. Each invitee gets their own meeting-scoped, expiring link (copy it, or it is emailed when Brevo is configured). An account whose email differs from the invited address waits for the host's approval. Scheduling creates no room or recording. See `docs/phase-8/PHASE_8_3_EVIDENCE_AND_SCHEDULING.md`.
-- **Send approved minutes** (minutes page, owner or approving reviewer): only to members and invitees of that meeting; statuses distinguish "Sent to provider" from "Delivered".
-- **Commitment ledger**: approved action items become commitments; a later meeting *proposes* done / delayed / no update with cited utterances, and only a reviewer's decision changes a status. See `docs/phase-7-10/PHASE_9_1_LEDGER_ACCURACY.md`.
-
-Phase documentation is under `docs/` (one folder per phase).
-
-### 3. Frontend UI
+Start the frontend in a second terminal:
 
 ```powershell
 cd frontend
-npm install
 npm run dev
 ```
 
-Visit `http://localhost:5173` to access the interactive review and verification interface.
+Open `http://localhost:5173`. The database is created under `storage/` on first start.
 
-### 4. Running Tests
+**Optional background worker:** set `JOB_RUNNER=worker` in `.env`, restart the API, and run:
 
 ```powershell
-# Backend pytest suite (fast tests)
-.\.venv\Scripts\python.exe -m pytest -m "not slow" -q
-
-# Worker tests
-.\.venv\Scripts\python.exe -m pytest tests/test_worker.py -v
-
-# Frontend vitest suite
-cd frontend
-npm test -- --run
+.\.venv\Scripts\python.exe scripts\worker.py
 ```
+
+### Demo data
+
+After registering an account:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\seed_demo_meetings.py --owner-email you@example.com
+```
+
+## Testing
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -m "not slow" -q
+cd frontend; npm test
+```
+
+A reported main-branch audit passed 567 backend tests (slow tests excluded) and 107 frontend tests.
+
+## Performance
+
+Reported benchmark on one laptop, using a 21.1-second, two-track recording (speech stage only):
+
+| Setup | Time |
+|---|---|
+| Subprocess, automatic language detection | 89.2 s |
+| Warm worker, automatic language detection | 59.0 s |
+| Warm worker, `WHISPER_LANGUAGE=en` | 30.6 s |
+
+The sample is small, with about ±15% variation between runs. It is not end-to-end latency: a separate cold-start run took 392.3 s for a 66-second recording.
+
+## Security and privacy
+
+- The backend enforces authentication, membership and host roles.
+- Passwords are stored as salted scrypt hashes, and sessions use HttpOnly cookies.
+- Invitation links are meeting-scoped, expiring and revocable.
+- Recording needs in-app consent, not just browser microphone permission.
+- Never commit `.env`, API keys, recordings or `storage/`.
+
+An earlier report listed email verification, password reset, sign-in rate limiting and account deletion as not yet included. Check the current code before relying on them.
+
+## Troubleshooting
+
+- **LiveKit "invalid token":** synchronise your computer clock. `GET /api/live/config` reports `clock_warning`.
+- **Recording cut off:** do not run the API with `--reload` while recording.
+- **Check LLM setup:** run `.\.venv\Scripts\python.exe scripts\check_llm.py`.
+
+## Documentation
+
+Phase-by-phase notes are in [`docs/`](docs/).
